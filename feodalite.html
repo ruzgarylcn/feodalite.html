@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Feodalite - Ortaçağ Lordluk Simülasyonu</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Quicksand:wght@300;500;700&display=swap');
+        
+        body { font-family: 'Quicksand', sans-serif; }
+        h1, h2, h3, .serif { font-family: 'Cinzel', serif; }
+        
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: rgba(0,0,0,0.1); }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(180, 83, 9, 0.5); border-radius: 10px; }
+        
+        .season-transition { transition: all 0.7s ease-in-out; }
+    </style>
+</head>
+<body class="bg-stone-950 text-stone-100 min-h-screen">
+
+    <div id="app">
+        </div>
+
+    <script>
+        // --- Sabitler ve İlk Ayarlar ---
+        const INITIAL_RESOURCES = { gold: 100, food: 80, soldiers: 10, peasants: 20, faith: 50, happiness: 60 };
+        const SEASONS = ['Bahar', 'Yaz', 'Sonbahar', 'Kis'];
+        const SEASON_DISPLAY = { 'Bahar': 'Bahar', 'Yaz': 'Yaz', 'Sonbahar': 'Sonbahar', 'Kis': 'Kış' };
+        const SEASON_BG = { 'Bahar': 'bg-green-950', 'Yaz': 'bg-amber-950', 'Sonbahar': 'bg-orange-950', 'Kis': 'bg-slate-950' };
+        const SEASON_COLORS = { 'Bahar': 'from-green-800 to-green-600', 'Yaz': 'from-yellow-700 to-amber-600', 'Sonbahar': 'from-orange-800 to-amber-700', 'Kis': 'from-blue-900 to-slate-700' };
+
+        let state = {
+            phase: 'menu',
+            resources: { ...INITIAL_RESOURCES },
+            buildings: [
+                { name: 'Ciftlik', icon: '🌾', cost: 30, count: 1, description: 'Yiyecek üretir', effect: '+10 yiyecek/tur' },
+                { name: 'Kisla', icon: '⚔️', cost: 50, count: 0, description: 'Asker eğitir', effect: '+3 asker/tur' },
+                { name: 'Kilise', icon: '⛪', cost: 60, count: 0, description: 'İnanç artırır', effect: '+8 inanc/tur' },
+                { name: 'Pazar Yeri', icon: '🏪', cost: 40, count: 0, description: 'Altın geliri sağlar', effect: '+15 altin/tur' },
+                { name: 'Ev', icon: '🏠', cost: 25, count: 1, description: 'Köylü barındırır', effect: '+5 koylu/tur' },
+                { name: 'Sato Surlari', icon: '🏰', cost: 80, count: 0, description: 'Savunmayı güçlendirir', effect: 'Saldırılarda kayıp azalır' }
+            ],
+            year: 1,
+            seasonIdx: 0,
+            log: ['Feodalite oyununa hoş geldiniz! Topraklarınızı yönetin, Lordum.'],
+            currentEvent: null,
+            eventResult: null,
+            gameOverReason: '',
+            showBuildings: false
+        };
+
+        // --- Yardımcı Fonksiyonlar ---
+        function clamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
+        
+        function updateUI() {
+            const app = document.getElementById('app');
+            const season = SEASONS[state.seasonIdx];
+
+            if (state.phase === 'menu') {
+                app.innerHTML = renderMenu();
+            } else if (state.phase === 'gameover') {
+                app.innerHTML = renderGameOver();
+            } else {
+                app.innerHTML = renderMainGame(season);
+            }
+        }
+
+        // --- Oyun Mantığı ---
+        function startGame() {
+            state.resources = { ...INITIAL_RESOURCES };
+            state.year = 1;
+            state.seasonIdx = 0;
+            state.phase = 'playing';
+            state.log = ['⚜️ Yeni oyun başladı! Topraklarınızı yönetin, Lordum.'];
+            state.currentEvent = null;
+            state.eventResult = null;
+            state.buildings.forEach(b => b.count = (b.name === 'Ciftlik' || b.name === 'Ev' ? 1 : 0));
+            updateUI();
+        }
+
+        function nextTurn() {
+            // Kaynak Üretimi
+            const b = state.buildings;
+            const r = state.resources;
+            
+            r.food += (b.find(x => x.name === 'Ciftlik').count * 10);
+            r.soldiers += (b.find(x => x.name === 'Kisla').count * 3);
+            r.faith = clamp(r.faith + (b.find(x => x.name === 'Kilise').count * 8), 0, 100);
+            r.gold += (b.find(x => x.name === 'Pazar Yeri').count * 15);
+            r.peasants += (b.find(x => x.name === 'Ev').count * 5);
+
+            // Giderler
+            const foodCost = Math.floor(r.peasants * 1.5) + r.soldiers * 2;
+            r.food -= foodCost;
+            r.gold -= Math.floor(r.soldiers * 1.5);
+
+            // Mevsimsel Etkiler
+            if (SEASONS[state.seasonIdx] === 'Kis') {
+                r.food -= 10;
+                r.happiness = clamp(r.happiness - 3, 0, 100);
+            } else if (SEASONS[state.seasonIdx] === 'Yaz') {
+                r.food += 5;
+                r.happiness = clamp(r.happiness + 2, 0, 100);
+            }
+
+            if (r.food <= 0) {
+                r.food = 0;
+                r.happiness = clamp(r.happiness - 10, 0, 100);
+                const starved = Math.floor(r.peasants * 0.1);
+                r.peasants -= starved;
+                if (starved > 0) state.log.unshift(`⚠️ Açlık! ${starved} köylü öldü.`);
+            }
+
+            // Kaynak Alt Sınırları
+            r.gold = Math.max(0, r.gold);
+            r.soldiers = Math.max(0, r.soldiers);
+            r.peasants = Math.max(0, r.peasants);
+
+            // Tur ve Mevsim İlerlemesi
+            state.seasonIdx = (state.seasonIdx + 1) % 4;
+            if (state.seasonIdx === 0) state.year++;
+
+            state.log.unshift(`📅 Yıl ${state.year}, ${SEASON_DISPLAY[SEASONS[state.seasonIdx]]} - Tur sonu.`);
+
+            // Kaybetme Kontrolü
+            if (r.peasants <= 0) endGame('Tüm köylüleriniz öldü. Topraklarınız terk edildi.');
+            else if (r.happiness <= 0) endGame('Halk isyan etti! Lordluğunuz sona erdi.');
+            else if (r.food <= 0 && r.gold <= 0) endGame('Ne yiyecek ne de altın kaldı. Açlıktan kırıldınız.');
+            else {
+                // Olay Tetikleme (%45 şans)
+                if (Math.random() < 0.45) {
+                    triggerEvent();
+                } else {
+                    updateUI();
+                }
+            }
+        }
+
+        function triggerEvent() {
+            const events = [
+                {
+                    title: '🏴 Barbar Akını!',
+                    description: 'Kuzeyden gelen barbarlar topraklarınıza saldırıyor!',
+                    options: [
+                        { text: '⚔️ Savaş! (Riskli)', action: () => {
+                            const walls = state.buildings.find(x => x.name === 'Sato Surlari').count;
+                            const defense = state.resources.soldiers + walls * 5;
+                            const enemy = Math.floor(5 + state.year * 2 + Math.random() * 8);
+                            if (defense > enemy) {
+                                state.resources.gold += 40;
+                                state.resources.soldiers -= Math.floor(enemy/3);
+                                return `Zafer! Barbarları yendiniz. 40 altın ganimet alındı.`;
+                            } else {
+                                state.resources.peasants -= Math.floor(state.resources.peasants * 0.2);
+                                state.resources.gold = Math.max(0, state.resources.gold - 30);
+                                return `Yenilgi! Köylülerinizi koruyamadınız ve altınlarınız yağmalandı.`;
+                            }
+                        }},
+                        { text: '💰 Haraç Öde (-50 Altın)', action: () => {
+                            state.resources.gold = Math.max(0, state.resources.gold - 50);
+                            return `Barbarlar haracı alıp gitti.`;
+                        }}
+                    ]
+                },
+                {
+                    title: '🌾 Bereketli Hasat!',
+                    description: 'Bu yıl topraklar coştu!',
+                    options: [
+                        { text: '🥳 Şölen Düzenle (+Mutluluk)', action: () => {
+                            state.resources.food += 30;
+                            state.resources.happiness = clamp(state.resources.happiness + 15, 0, 100);
+                            return `Halk bayram ediyor!`;
+                        }},
+                        { text: '📦 Depola (+60 Yiyecek)', action: () => {
+                            state.resources.food += 60;
+                            return `Yiyecekler ambarlara taşındı.`;
+                        }}
+                    ]
+                }
+            ];
+
+            state.currentEvent = events[Math.floor(Math.random() * events.length)];
+            state.phase = 'event';
+            updateUI();
+        }
+
+        function handleChoice(index) {
+            const result = state.currentEvent.options[index].action();
+            state.eventResult = result;
+            state.log.unshift(`📜 ${result}`);
+            updateUI();
+        }
+
+        function build(idx) {
+            const b = state.buildings[idx];
+            if (state.resources.gold >= b.cost) {
+                state.resources.gold -= b.cost;
+                b.count++;
+                state.log.unshift(`🏗️ ${b.name} inşa edildi!`);
+                updateUI();
+            }
+        }
+
+        function endGame(reason) {
+            state.phase = 'gameover';
+            state.gameOverReason = reason;
+            updateUI();
+        }
+
+        // --- Render Fonksiyonları ---
+        function renderMenu() {
+            return `
+                <div class="flex items-center justify-center min-h-screen p-4">
+                    <div class="max-w-2xl w-full text-center">
+                        <div class="text-8xl mb-6">🏰</div>
+                        <h1 class="text-6xl font-bold text-amber-500 mb-2">FEODALİTE</h1>
+                        <p class="text-amber-200/60 text-xl italic mb-10">Ortaçağ Lordluk Simülasyonu</p>
+                        <div class="bg-stone-900/80 border border-amber-900/50 rounded-2xl p-8 text-left mb-8">
+                            <h2 class="text-amber-400 text-2xl font-bold mb-4">📜 Nasıl Oynanır?</h2>
+                            <ul class="space-y-3 text-stone-300">
+                                <li>• Kaynaklarınızı (Altın, Yemek, Köylü) dengede tutun.</li>
+                                <li>• Binalar inşa ederek üretiminizi artırın.</li>
+                                <li>• Mevsimlerin etkilerine ve rastgele olaylara hazırlıklı olun.</li>
+                                <li>• Halkın mutluluğu veya yiyeceği biterse oyun biter!</li>
+                            </ul>
+                        </div>
+                        <button onclick="startGame()" class="px-12 py-4 bg-amber-700 hover:bg-amber-600 text-white text-2xl font-bold rounded-xl transition-all hover:scale-105 active:scale-95 shadow-xl">
+                            ⚔️ Oyuna Başla
+                        </button>
+                    </div>
+                </div>`;
+        }
+
+        function renderMainGame(season) {
+            const r = state.resources;
+            return `
+                <div class="season-transition min-h-screen ${SEASON_BG[season]}">
+                    <div class="bg-gradient-to-r ${SEASON_COLORS[season]} shadow-2xl p-4">
+                        <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-4">
+                            <div>
+                                <h1 class="text-2xl font-bold">Feodalite</h1>
+                                <p class="text-xs opacity-80">Yıl ${state.year} - ${SEASON_DISPLAY[season]}</p>
+                            </div>
+                            <div class="flex flex-wrap gap-4">
+                                ${renderStat('💰 Altın', r.gold)}
+                                ${renderStat('🍞 Yemek', r.food)}
+                                ${renderStat('⚔️ Asker', r.soldiers)}
+                                ${renderStat('👥 Köylü', r.peasants)}
+                            </div>
+                        </div>
+                    </div>
+
+                    <main class="max-w-6xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        <div class="lg:col-span-2 space-y-6">
+                            <div class="bg-stone-900/60 backdrop-blur border border-amber-900/30 rounded-2xl p-6 flex justify-between items-center">
+                                <div>
+                                    <h2 class="text-xl font-bold text-amber-400">📅 ${SEASON_DISPLAY[season]} Mevsimi</h2>
+                                    <p class="text-stone-400 text-sm mt-1">Stratejinizi belirleyin ve turu tamamlayın.</p>
+                                </div>
+                                <button onclick="nextTurn()" class="px-8 py-4 bg-amber-700 hover:bg-amber-600 rounded-xl font-bold shadow-lg transition-transform hover:scale-105">
+                                    Sonraki Tur ⏭️
+                                </button>
+                            </div>
+
+                            <div class="bg-stone-900/60 border border-amber-900/30 rounded-2xl p-6">
+                                <h2 class="text-xl font-bold text-amber-400 mb-4 cursor-pointer" onclick="state.showBuildings = !state.showBuildings; updateUI();">
+                                    🏗️ Binalar ${state.showBuildings ? '▲' : '▼'}
+                                </h2>
+                                <div class="${state.showBuildings ? 'grid' : 'hidden'} grid-cols-1 md:grid-cols-2 gap-4">
+                                    ${state.buildings.map((b, i) => `
+                                        <div class="bg-stone-800/80 p-4 rounded-xl border border-stone-700">
+                                            <div class="flex justify-between items-start">
+                                                <div class="text-3xl">${b.icon}</div>
+                                                <div class="text-right">
+                                                    <div class="font-bold text-amber-200">${b.name}</div>
+                                                    <div class="text-xs text-stone-400">Mevcut: ${b.count}</div>
+                                                </div>
+                                            </div>
+                                            <div class="text-xs text-green-400 my-2">${b.effect}</div>
+                                            <button onclick="build(${i})" ${r.gold < b.cost ? 'disabled' : ''} class="w-full mt-2 py-2 bg-amber-800 hover:bg-amber-700 disabled:bg-stone-700 disabled:opacity-50 rounded-lg text-sm transition-colors">
+                                                İnşa Et (${b.cost} 💰)
+                                            </button>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+
+                            <div class="bg-stone-900/60 border border-amber-900/30 rounded-2xl p-6">
+                                <h2 class="text-xl font-bold text-amber-400 mb-4">📊 Halkın Durumu</h2>
+                                ${renderProgressBar('😊 Mutluluk', r.happiness)}
+                                ${renderProgressBar('🙏 İnanç', r.faith)}
+                            </div>
+                        </div>
+
+                        <div class="bg-stone-900/80 border border-amber-900/30 rounded-2xl p-6 h-fit">
+                            <h2 class="text-xl font-bold text-amber-400 mb-4">📜 Olaylar</h2>
+                            <div class="space-y-3 max-h-96 overflow-y-auto custom-scrollbar pr-2">
+                                ${state.log.map((entry, i) => `
+                                    <div class="p-3 rounded-lg text-sm ${i === 0 ? 'bg-amber-900/30 text-amber-100 border border-amber-800/50' : 'bg-stone-800/40 text-stone-400'}">
+                                        ${entry}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </main>
+
+                    ${state.phase === 'event' ? renderEventModal() : ''}
+                </div>`;
+        }
+
+        function renderStat(label, val) {
+            return `<div class="bg-black/30 px-3 py-1.5 rounded-lg border border-white/5">
+                        <span class="text-xs block opacity-60">${label}</span>
+                        <span class="font-bold text-amber-100">${Math.floor(val)}</span>
+                    </div>`;
+        }
+
+        function renderProgressBar(label, val) {
+            const color = val < 25 ? 'bg-red-500' : val < 50 ? 'bg-yellow-600' : 'bg-green-600';
+            return `<div class="mb-4">
+                        <div class="flex justify-between text-xs mb-1"><span>${label}</span><span>%${val}</span></div>
+                        <div class="w-full h-2 bg-black/40 rounded-full overflow-hidden">
+                            <div class="h-full ${color} transition-all duration-500" style="width: ${val}%"></div>
+                        </div>
+                    </div>`;
+        }
+
+        function renderEventModal() {
+            if (state.eventResult) {
+                return `
+                <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+                    <div class="bg-stone-900 border-2 border-amber-700 rounded-2xl max-w-md w-full p-8 shadow-2xl">
+                        <h2 class="text-2xl font-bold text-amber-400 mb-4">Sonuç</h2>
+                        <div class="bg-stone-800 p-4 rounded-xl mb-6 text-amber-100 italic">"${state.eventResult}"</div>
+                        <button onclick="state.phase='playing'; state.currentEvent=null; state.eventResult=null; updateUI();" class="w-full py-3 bg-amber-700 hover:bg-amber-600 rounded-xl font-bold">Devam Et</button>
+                    </div>
+                </div>`;
+            }
+            return `
+            <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+                <div class="bg-stone-900 border-2 border-amber-700 rounded-2xl max-w-md w-full p-8 shadow-2xl">
+                    <h2 class="text-2xl font-bold text-amber-400 mb-2">${state.currentEvent.title}</h2>
+                    <p class="text-stone-300 mb-8">${state.currentEvent.description}</p>
+                    <div class="space-y-4">
+                        ${state.currentEvent.options.map((opt, i) => `
+                            <button onclick="handleChoice(${i})" class="w-full p-4 bg-stone-800 hover:bg-stone-700 border border-stone-700 hover:border-amber-600 rounded-xl text-left transition-all">
+                                ${opt.text}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function renderGameOver() {
+            const score = state.year * 100 + state.resources.gold + (state.resources.peasants * 5);
+            return `
+                <div class="flex items-center justify-center min-h-screen p-4">
+                    <div class="max-w-md w-full text-center">
+                        <div class="text-7xl mb-6">💀</div>
+                        <h1 class="text-4xl font-bold text-red-500 mb-4">LORDLUĞUNUZ SONA ERDİ</h1>
+                        <p class="text-stone-400 mb-8">${state.gameOverReason}</p>
+                        <div class="bg-stone-900 border border-red-900/50 rounded-2xl p-6 mb-8">
+                            <div class="text-amber-400 uppercase tracking-widest text-xs mb-1">Final Skoru</div>
+                            <div class="text-5xl font-bold text-white">${score}</div>
+                            <div class="text-stone-500 text-sm mt-2">Yıl ${state.year}'a kadar hükmettin.</div>
+                        </div>
+                        <button onclick="startGame()" class="px-10 py-4 bg-stone-100 hover:bg-white text-stone-900 font-bold rounded-xl transition-all">
+                            🔄 Tekrar Dene
+                        </button>
+                    </div>
+                </div>`;
+        }
+
+        // Klavye desteği
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && state.phase === 'playing') nextTurn();
+        });
+
+        // Başlat
+        updateUI();
+    </script>
+</body>
+</html>
